@@ -11,6 +11,8 @@
   let connected = false;
   let dirty = false;
   let filter = "all";
+  let logPage = 1;
+  let logPageSize = 5;
   let clockOffset = 0;
   let requestVersion = 0;
   let logSignature = "";
@@ -221,11 +223,43 @@
   function renderLogs(force = false) {
     if (!state) return;
     const logs = Array.isArray(state.logs) ? state.logs : [];
-    const signature = `${filter}:${logs.map((item) => `${item.id}:${item.status}:${item.success}:${item.domain}:${item.recordType}`).join(",")}`;
+    const filtered = logs.filter((entry) => filter === "all" || (filter === "success" ? entry.success : !entry.success));
+    const pageCount = Math.max(1, Math.ceil(filtered.length / logPageSize));
+    logPage = Math.min(logPage, pageCount);
+    const signature = JSON.stringify([filter, logPage, logPageSize, logs]);
     if (!force && signature === logSignature) return;
     logSignature = signature;
     text("log-count", numberFormatter.format(logs.length));
-    const visible = logs.filter((entry) => filter === "all" || (filter === "success" ? entry.success : !entry.success));
+    const offset = (logPage - 1) * logPageSize;
+    const visible = filtered.slice(offset, offset + logPageSize);
+    text("log-range", filtered.length ? `共 ${numberFormatter.format(filtered.length)} 条 · 第 ${offset + 1}–${offset + visible.length} 条` : "共 0 条");
+    $("log-previous").disabled = logPage === 1;
+    $("log-next").disabled = logPage === pageCount;
+    const pages = document.createDocumentFragment();
+    const pageNumbers = pageCount <= 7 ? Array.from({ length: pageCount }, (_, index) => index + 1)
+      : [...new Set([1, Math.max(2, logPage - 1), logPage, Math.min(pageCount - 1, logPage + 1), pageCount])].sort((a, b) => a - b);
+    let previousPage = 0;
+    for (const page of pageNumbers) {
+      if (page - previousPage > 1) {
+        const ellipsis = element("span", "pagination-ellipsis", "…");
+        ellipsis.setAttribute("aria-hidden", "true");
+        pages.append(ellipsis);
+      }
+      const button = element("button", "pagination-button", String(page));
+      button.type = "button";
+      button.dataset.logPage = String(page);
+      button.setAttribute("aria-label", `第 ${page} 页`);
+      if (page === logPage) button.setAttribute("aria-current", "page");
+      button.disabled = !filtered.length;
+      pages.append(button);
+      previousPage = page;
+    }
+    const focusedPage = document.activeElement?.closest("[data-log-page]")?.dataset.logPage;
+    $("log-pages").replaceChildren(pages);
+    if (focusedPage) {
+      const focusTarget = $("log-pages").querySelector(`[data-log-page="${focusedPage}"]`) || $("log-pages").querySelector('[aria-current="page"]');
+      focusTarget?.focus({ preventScroll: true });
+    }
     $("empty-logs").hidden = visible.length > 0;
     text("empty-title", logs.length ? "没有符合条件的记录" : "暂无更新记录");
     text("empty-description", logs.length ? "切换筛选条件，查看其他更新记录。" : "服务执行更新后，结果会自动显示在这里。");
@@ -243,10 +277,20 @@
       triggerLabel.append(icon(entry.trigger === "manual" ? "refresh" : "clock"), document.createTextNode(entry.trigger === "manual" ? "手动更新" : "自动更新"));
       triggerCell.append(triggerLabel);
       const resultCell = document.createElement("td");
-      resultCell.append(element("span", "result-ip", entry.ip || "未提交地址"));
+      const resultHeading = element("div", "result-heading");
+      const address = element("span", "result-ip", entry.ip || "未提交地址");
+      address.title = address.textContent;
+      resultHeading.append(address);
+      if (entry.domain || entry.recordType) {
+        const record = element("span", "result-record", [entry.domain, entry.recordType].filter(Boolean).join(" · "));
+        record.title = record.textContent;
+        resultHeading.append(record);
+      }
+      resultCell.append(resultHeading);
       const message = entry.status === "nochg" ? "地址未变化，解析保持一致" : entry.status === "good" ? "解析记录已更新" : entry.message || (entry.success ? "更新已完成" : "更新失败，请检查配置");
-      resultCell.append(element("span", `result-message${entry.success ? "" : " error"}`, message));
-      if (entry.domain || entry.recordType) resultCell.append(element("span", "result-record", [entry.domain, entry.recordType].filter(Boolean).join(" · ")));
+      const resultMessage = element("span", `result-message${entry.success ? "" : " error"}`, message);
+      resultMessage.title = message;
+      resultCell.append(resultMessage);
       const duration = Number(entry.durationMs);
       const hasDuration = entry.durationMs !== null && entry.durationMs !== undefined && Number.isFinite(duration);
       const durationCell = element("td", "", hasDuration ? duration >= 1000 ? `${(duration / 1000).toFixed(1)} s` : `${Math.round(duration)} ms` : "—");
@@ -488,6 +532,7 @@
   for (const button of document.querySelectorAll("[data-filter]")) {
     button.addEventListener("click", () => {
       filter = button.dataset.filter;
+      logPage = 1;
       for (const tab of document.querySelectorAll("[data-filter]")) {
         const active = tab === button;
         tab.classList.toggle("active", active);
@@ -496,6 +541,30 @@
       renderLogs(true);
     });
   }
+  $("log-page-size").addEventListener("change", () => {
+    const size = Number($("log-page-size").value);
+    if (![5, 10, 20].includes(size)) return;
+    logPageSize = size;
+    logPage = 1;
+    renderLogs(true);
+  });
+  $("log-previous").addEventListener("click", () => {
+    if ($("log-previous").disabled) return;
+    logPage -= 1;
+    renderLogs(true);
+  });
+  $("log-next").addEventListener("click", () => {
+    if ($("log-next").disabled) return;
+    logPage += 1;
+    renderLogs(true);
+  });
+  $("log-pages").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-log-page]");
+    if (!button || button.disabled) return;
+    logPage = Number(button.dataset.logPage);
+    renderLogs(true);
+    $("log-pages").querySelector('[aria-current="page"]')?.focus({ preventScroll: true });
+  });
   const navigation = [...document.querySelectorAll(".nav-link")];
   const routeLinks = [...document.querySelectorAll("[data-route]")];
   const routePages = [...document.querySelectorAll("[data-page]")];
