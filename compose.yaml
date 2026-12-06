@@ -11,6 +11,8 @@ services:
       DNSHE_BIND: 0.0.0.0
       DNSHE_DATA_DIR: /data
       DNSHE_HOST_DIR: /run/dnshe-host
+      DNSHE_PUBLIC_ORIGIN: ${DNSHE_PUBLIC_ORIGIN:-}
+      DNSHE_PROXY_SECRET_FILE: ${DNSHE_PROXY_SECRET_FILE:-}
     tmpfs:
       - /tmp
       - /run

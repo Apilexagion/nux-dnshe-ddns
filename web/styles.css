@@ -32,6 +32,8 @@ nav { display: grid; gap: 6px; }
 .sidebar-footer { border-top: 1px solid var(--line); margin: 0 -20px; padding: 20px 20px; display: flex; align-items: center; gap: 9px; font-size: 11px; color: #75839b; }
 .status-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #25b58a; flex: 0 0 auto; }
 .sidebar-footer small { display: block; margin-top: 3px; color: #a0aaba; font-size: 10px; letter-spacing: .2px; }
+.sidebar-footer > div { min-width: 0; }
+.sidebar-footer small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .local-label { margin-left: auto; font-size: 8px; color: #a4aec0; border: 1px solid #e4e9f2; padding: 2px 5px; border-radius: 4px; letter-spacing: .6px; }
 .workspace { margin-left: 236px; }
 .topbar { height: 75px; background: #ffffffc9; border-bottom: 1px solid #e9edf4; display: flex; align-items: center; justify-content: space-between; padding: 0 41px; }

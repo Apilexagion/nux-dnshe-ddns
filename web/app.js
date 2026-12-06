@@ -72,7 +72,7 @@
         options.headers = { "Content-Type": "application/json", "X-CSRF-Token": state?.csrfToken || "" };
         options.body = JSON.stringify(body);
       }
-      const response = await fetch(path, options);
+      const response = await fetch(`./${path.replace(/^\/+/, "")}`, options);
       const data = await response.json();
       if (!response.ok) {
         const error = new Error(data.error || `请求失败（${response.status}）`);
@@ -394,6 +394,11 @@
     });
   }
   const navigation = [...document.querySelectorAll(".nav-link")];
+  const localAccess = ["localhost", "127.0.0.1", "[::1]", "::1"].includes(window.location.hostname);
+  text("console-location-label", localAccess ? "本机控制台" : "当前控制台");
+  text("connection-address", window.location.host);
+  $("connection-address").title = window.location.host + window.location.pathname;
+  text("access-label", localAccess ? "LOCAL" : window.location.protocol === "https:" ? "HTTPS" : "HTTP");
   function activateNavigation(hash) {
     for (const link of navigation) { link.classList.toggle("active", link.getAttribute("href") === hash); }
   }

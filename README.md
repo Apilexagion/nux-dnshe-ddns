@@ -83,7 +83,7 @@ Compose 配置了健康检查和日志轮转，每份 Docker 日志最多 2 MB�
 
 ## 数据、访问与备份
 
-默认端口映射为 `127.0.0.1:6789:6789`，页面无登录功能，仅供本机访问。后台还校验 Host、Origin 和操作用的 CSRF Token；这些检查不能代替登录认证。
+默认端口映射为 `127.0.0.1:6789:6789`，内置页面无登录功能，默认仅供本机访问。后台还校验 Host、Origin 和操作用的 CSRF Token；这些检查不能代替登录认证。可按下节配置带登录认证的 HTTPS 反向代理入口。
 
 Docker 数据映射如下：
 
@@ -98,6 +98,56 @@ Token 以**明文**写入 `credentials.json`，程序按 POSIX 权限 `0600` 创
 备份时先停止容器，再保存整个 `dashboard-data/` 目录；还原目录后重新启动即可保留配置、Token 与历史。备份包含明文 Token，应按凭据保管。`docker compose down` 会停止服务，保留这些宿主机文件。
 
 `.gitignore` 已排除 `dashboard-data/`、`data/`、`state/`、`secrets/` 及本地环境文件。Docker 构建上下文只包含运行所需源码和静态资源。不要将凭据、运行数据或备份提交到仓库。
+
+## 通过域名与 HTTPS 访问（可选）
+
+默认的本机入口 `http://127.0.0.1:6789/` 无需登录，也无需配置域名。增加 HTTPS 入口后，本机入口仍可使用。远程访问需要在可信反向代理上配置登录认证，并由代理向后台传递专用密钥。仓库提供了部署在 `/ddns/` 子路径的 `deploy/Caddyfile.example`。
+
+### 配置后台入口与代理密钥
+
+复制 `.env.example` 为 `.env`，填写以下两项；必须同时设置，或同时留空：
+
+```dotenv
+DNSHE_PUBLIC_ORIGIN=https://ddns.example.com
+DNSHE_PROXY_SECRET_FILE=/data/proxy-secret
+```
+
+这里的域名是示例，请替换为自己的域名。`DNSHE_PUBLIC_ORIGIN` 是 HTTPS 的 origin，只包含协议、主机及可选端口，**不包含 `/ddns/` 路径**。后台监听端口和本机回环映射保持原配置。
+
+在宿主机创建 `dashboard-data/proxy-secret`，写入一行随机生成的、长度至少 32 个字符的可见 ASCII 密钥，不包含空格。该文件通过现有数据目录映射为容器内的 `/data/proxy-secret`。例如，在项目目录用 Python 生成文件而不把密钥打印到终端：
+
+```sh
+python -c "import os,pathlib,secrets; p=pathlib.Path('dashboard-data/proxy-secret'); p.parent.mkdir(parents=True,exist_ok=True); p.write_text(secrets.token_urlsafe(48),encoding='ascii'); os.chmod(p,0o600)"
+```
+
+将相同的密钥通过私有配置提供给 Caddy 的 `DDNS_PROXY_SECRET` 环境变量，勿提交到仓库。这个密钥用于后台识别可信代理，与 DNSHE DDNS Token、浏览器登录密码都不同。修改 `.env` 或密钥文件后，重新创建后台容器：
+
+```sh
+docker compose up -d --build
+```
+
+### 配置 Caddy
+
+为运行 Caddy 的进程或容器设置以下环境变量，再使用或合并 `deploy/Caddyfile.example`：
+
+| 环境变量 | 内容 |
+| --- | --- |
+| `DDNS_DOMAIN` | 已解析到服务器的访问域名，例如 `ddns.example.com`，不含协议和路径。 |
+| `DDNS_UPSTREAM` | 后台地址，见下方部署方式说明。 |
+| `DDNS_ADMIN_USER` | 自行设置的登录用户名。 |
+| `DDNS_ADMIN_HASH` | 使用 `caddy hash-password` 为登录密码生成的哈希值。 |
+| `DDNS_PROXY_SECRET` | 与 `dashboard-data/proxy-secret` 文件内容完全一致的密钥。 |
+
+这些变量需要传给 **Caddy 自己**；项目的 `.env` 只负责向 DDNS 容器传递 `DNSHE_PUBLIC_ORIGIN` 与 `DNSHE_PROXY_SECRET_FILE`，不会自动配置另一个 Caddy 进程。
+
+- **Caddy 在宿主机运行**：设置 `DDNS_UPSTREAM=127.0.0.1:6789`。
+- **Caddy 在 Docker 中运行**：将 Caddy 加入外部网络 `dnshe-ddns_default`，设置 `DDNS_UPSTREAM=ddns:6789`，或使用默认容器名 `dnshe-ddns-ddns-1:6789`；容器内的 `127.0.0.1` 指向 Caddy 自身。
+
+Caddy 示例会申请并续期 HTTPS 证书，把 `/ddns` 重定向到 `/ddns/`，对整个 `/ddns/*` 执行 `basic_auth`，然后去掉 `/ddns` 前缀转发到后台。它会覆盖 `X-DDNS-Proxy-Secret` 为配置密钥、移除登录用的 `Authorization`，并保留原始 `Host` 和浏览器 `Origin`。
+
+打开 `https://ddns.example.com/ddns/`，使用自行设置的用户名和密码登录。登录认证必须覆盖页面、静态资源和 `/ddns/api/*` 的全部请求；不要另设绕过认证的 API 路由。后台要求域名 Host 与配置 origin 对应，外部请求必须带有正确代理密钥；保存配置和执行更新还要求 `Origin` 与配置的 HTTPS origin 完全一致，并通过 CSRF 校验。代理密钥不会替代面向用户的登录认证。
+
+如果已有网站和 Caddy，可把示例的 `/ddns/` 路由并入同一站点：复用现有域名解析和证书，不需要为子路径添加 DNS 记录。将 `DNSHE_PUBLIC_ORIGIN` 设为该站点的 origin，并把原网站路由放在最后的 `handle` 中。
 
 ## 直接运行 Python（可选）
 
@@ -117,6 +167,8 @@ python server.py
 | `DNSHE_PORT` | `6789` | HTTP 监听端口。 |
 | `DNSHE_DATA_DIR` | 项目内 `data/` | 配置、凭据与运行历史目录。 |
 | `DNSHE_HOST_DIR` | 项目内 `state/` | `host` 模式读取地址的目录。 |
+| `DNSHE_PUBLIC_ORIGIN` | 未设置 | 可选的 HTTPS origin，不包含路径；须配合代理密钥文件使用。 |
+| `DNSHE_PROXY_SECRET_FILE` | 未设置 | 可信代理密钥文件路径；须与公开 origin 同时设置。 |
 
 若直接运行 Python 并复用已安装的 Windows 采集任务，应让 `DNSHE_DATA_DIR` 指向 `dashboard-data/`，与采集脚本读取的页面配置路径一致。示例：
 

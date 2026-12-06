@@ -5,9 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light" />
     <title>NUX DDNS · DNSHE 控制台</title>
-    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="/styles.css" />
-    <script src="/app.js" defer></script>
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./styles.css" />
+    <script src="./app.js" defer></script>
   </head>
   <body>
     <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -32,7 +32,7 @@
         <a class="nav-link" href="#logs"><svg class="icon"><use href="#i-log"/></svg>更新日志</a>
       </nav>
       <div class="sidebar-note"><svg class="icon"><use href="#i-shield"/></svg><strong>让地址变化，连接不变</strong><p>跟踪公网 IPv4 / IPv6，自动同步 DNSHE 域名解析。</p></div>
-      <div class="sidebar-footer"><span class="status-dot"></span><div>本机控制台<small>127.0.0.1 : 6789</small></div><span class="local-label">LOCAL</span></div>
+      <div class="sidebar-footer"><span class="status-dot"></span><div><span id="console-location-label">当前控制台</span><small id="connection-address">正在连接</small></div><span id="access-label" class="local-label">WEB</span></div>
     </aside>
     <div class="workspace">
       <header class="topbar"><div class="breadcrumbs"><span>工作空间</span><span class="breadcrumb-slash">/</span><strong>DDNS 控制台</strong></div><div class="connection" id="connection"><span class="status-dot"></span><span id="connection-label">正在连接</span></div></header>

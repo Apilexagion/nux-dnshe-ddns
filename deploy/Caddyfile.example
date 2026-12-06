@@ -1,0 +1,20 @@
+# Environment variables must be available to the Caddy process.
+# If adding this route to an existing site, keep its other routes in a final handle block.
+{$DDNS_DOMAIN} {
+    encode zstd gzip
+    redir /ddns /ddns/ 308
+
+    handle_path /ddns/* {
+        basic_auth {
+            {$DDNS_ADMIN_USER} {$DDNS_ADMIN_HASH}
+        }
+        reverse_proxy {$DDNS_UPSTREAM} {
+            header_up X-DDNS-Proxy-Secret {$DDNS_PROXY_SECRET}
+            header_up -Authorization
+        }
+    }
+
+    handle {
+        respond "Not Found" 404
+    }
+}

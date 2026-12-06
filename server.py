@@ -540,7 +540,40 @@ class Controller:
             self.worker.join(timeout=65)
 
 
-def create_server(controller, host="127.0.0.1", port=6789):
+def _proxy_policy(public_origin, proxy_secret):
+    if public_origin is None and proxy_secret is None:
+        return None, None, None
+    if (not isinstance(public_origin, str) or not public_origin.isascii() or
+            not isinstance(proxy_secret, str) or not 32 <= len(proxy_secret) <= 4096 or
+            not proxy_secret.isascii() or not all(33 <= ord(char) <= 126 for char in proxy_secret)):
+        raise ValueError("Public HTTPS access requires an origin and a printable proxy secret of at least 32 characters.")
+    try:
+        origin = urlsplit(public_origin)
+        hostname, port = origin.hostname, origin.port
+        if (origin.scheme != "https" or not hostname or origin.username is not None or
+                origin.password is not None or origin.path or origin.query or origin.fragment or
+                "%" in hostname or (port is not None and not 1 <= port <= 65535)):
+            raise ValueError()
+        if ":" in hostname:
+            canonical_host = "[" + str(ipaddress.IPv6Address(hostname)) + "]"
+        else:
+            if len(hostname) > 253 or any(not re.fullmatch(
+                    r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in hostname.split(".")):
+                raise ValueError()
+            canonical_host = hostname
+        authority = canonical_host + (":" + str(port) if port not in (None, 443) else "")
+        canonical_origin = "https://" + authority
+        accepted = (canonical_origin, canonical_origin + ":443") if port == 443 else (canonical_origin,)
+        if public_origin not in accepted:
+            raise ValueError()
+    except ValueError:
+        raise ValueError("DNSHE_PUBLIC_ORIGIN must be a canonical HTTPS origin without a path.") from None
+    return canonical_origin, authority, proxy_secret
+
+
+def create_server(controller, host="127.0.0.1", port=6789, public_origin=None, proxy_secret=None):
+    public_origin, public_authority, proxy_secret = _proxy_policy(public_origin, proxy_secret)
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "DNSHE-Dashboard"
         sys_version = ""
@@ -577,10 +610,19 @@ def create_server(controller, host="127.0.0.1", port=6789):
                               and not authority.path and not authority.query and not authority.fragment)
             except ValueError:
                 valid_host = False
-            if not valid_host:
-                raise ApiError(403, "仅允许通过本机地址访问此后台。")
+            public_access = (not valid_host and public_origin is not None and
+                             len(self.headers.get_all("Host", [])) == 1 and host_header == public_authority)
+            if public_access:
+                supplied_proxy = self.headers.get("X-DDNS-Proxy-Secret", "")
+                if (len(self.headers.get_all("X-DDNS-Proxy-Secret", [])) != 1 or
+                        not supplied_proxy.isascii() or not secrets.compare_digest(supplied_proxy, proxy_secret)):
+                    raise ApiError(403, "请通过受信任的反向代理访问此后台。")
+            elif not valid_host:
+                raise ApiError(403, "拒绝访问此后台，请使用本机地址或已配置的 HTTPS 入口。")
             if mutation:
-                if self.headers.get("Origin") not in (None, "http://" + host_header):
+                origins = self.headers.get_all("Origin", [])
+                allowed_origins = (public_origin,) if public_access else (None, "http://" + host_header)
+                if len(origins) > 1 or self.headers.get("Origin") not in allowed_origins:
                     raise ApiError(403, "拒绝跨站操作。")
                 supplied = self.headers.get("X-CSRF-Token", "")
                 if not supplied.isascii() or not secrets.compare_digest(supplied, controller.csrf_token):
@@ -655,7 +697,13 @@ def main():
                             os.environ.get("DNSHE_LEGACY_TOKEN_FILE", "/run/secrets/dnshe_ddns_token"))
     bind = os.environ.get("DNSHE_BIND", "127.0.0.1")
     port = int(os.environ.get("DNSHE_PORT", "6789"))
-    server = create_server(controller, bind, port)
+    public_origin = os.environ.get("DNSHE_PUBLIC_ORIGIN") or None
+    proxy_secret_file = os.environ.get("DNSHE_PROXY_SECRET_FILE") or None
+    if bool(public_origin) != bool(proxy_secret_file):
+        raise ValueError("DNSHE_PUBLIC_ORIGIN and DNSHE_PROXY_SECRET_FILE must be configured together.")
+    proxy_secret = (Path(proxy_secret_file).read_text(encoding="ascii").strip("\r\n")
+                    if proxy_secret_file else None)
+    server = create_server(controller, bind, port, public_origin=public_origin, proxy_secret=proxy_secret)
 
     def stop(signum, frame):
         controller.stopping.set()
