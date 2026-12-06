@@ -1,0 +1,12 @@
+secrets/
+state/
+dashboard-data/
+data/
+__pycache__/
+tests/__pycache__/
+.env
+.env.*
+!.env.example
+compose.migration.yaml
+*.pyc
+.venv/

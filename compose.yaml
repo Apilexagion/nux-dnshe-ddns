@@ -1,0 +1,34 @@
+name: dnshe-ddns
+
+services:
+  ddns:
+    build: .
+    image: nux-dnshe-ddns:local
+    restart: unless-stopped
+    stop_grace_period: 75s
+    read_only: true
+    environment:
+      DNSHE_BIND: 0.0.0.0
+      DNSHE_DATA_DIR: /data
+      DNSHE_HOST_DIR: /run/dnshe-host
+    tmpfs:
+      - /tmp
+      - /run
+    volumes:
+      - ./state:/run/dnshe-host:ro
+      - ./dashboard-data:/data
+    ports:
+      - "127.0.0.1:6789:6789"
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: 2m
+        max-file: "2"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:6789/api/status', timeout=3).close()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

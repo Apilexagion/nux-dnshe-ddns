@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>NUX DDNS · DNSHE 控制台</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/styles.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></symbol>
+      <symbol id="i-log" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8M8 12h8M8 16h4"/></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 8a8 8 0 0 0-14-3L3 8m0-5v5h5M4 16a8 8 0 0 0 14 3l3-3m0 5v-5h-5"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+      <symbol id="i-activity" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24"><path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6l8-3Z"/><path d="m8 12 3 3 5-6"/></symbol>
+      <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-5-5 5 5-5 5"/></symbol>
+      <symbol id="i-server" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.01M7 17.5h.01M12 6.5h5M12 17.5h5"/></symbol>
+      <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v.01"/></symbol>
+    </svg>
+    <aside class="sidebar">
+      <a class="brand" href="#overview" aria-label="NUX DDNS 控制台首页"><span class="brand-mark"><svg class="icon"><use href="#i-refresh"/></svg></span><span>NUX DDNS<span class="brand-caption">DNSHE CONSOLE</span></span></a>
+      <div class="nav-caption">工作空间</div>
+      <nav aria-label="主导航">
+        <a class="nav-link active" href="#overview"><svg class="icon"><use href="#i-grid"/></svg>运行概览<span class="nav-dot"></span></a>
+        <a class="nav-link" href="#configuration"><svg class="icon"><use href="#i-settings"/></svg>解析配置</a>
+        <a class="nav-link" href="#logs"><svg class="icon"><use href="#i-log"/></svg>更新日志</a>
+      </nav>
+      <div class="sidebar-note"><svg class="icon"><use href="#i-shield"/></svg><strong>让地址变化，连接不变</strong><p>跟踪公网 IPv4 / IPv6，自动同步 DNSHE 域名解析。</p></div>
+      <div class="sidebar-footer"><span class="status-dot"></span><div>本机控制台<small>127.0.0.1 : 6789</small></div><span class="local-label">LOCAL</span></div>
+    </aside>
+    <div class="workspace">
+      <header class="topbar"><div class="breadcrumbs"><span>工作空间</span><span class="breadcrumb-slash">/</span><strong>DDNS 控制台</strong></div><div class="connection" id="connection"><span class="status-dot"></span><span id="connection-label">正在连接</span></div></header>
+      <main>
+        <section id="overview" class="overview" aria-labelledby="page-title">
+          <div class="page-heading"><div><div class="eyebrow">DYNAMIC DNS</div><h1 id="page-title">运行概览</h1><p>域名解析状态、自动更新与运行记录，尽在这里。</p></div><button id="refresh-button" class="button button-secondary" type="button"><svg class="icon"><use href="#i-refresh"/></svg>刷新状态</button></div>
+          <div id="offline-banner" class="notice notice-error" role="alert" hidden>暂时无法连接后台。页面会自动重试，请检查 Docker 容器是否运行。</div>
+          <article class="domain-card">
+            <div class="domain-main"><div class="domain-card-top"><span class="light-label">正在管理的域名</span><span id="service-badge" class="badge badge-glass"><span class="status-dot"></span><span id="service-status">读取中</span></span></div><div class="domain-title"><h2 id="domain-name">等待配置域名</h2><span id="record-type" class="record-pill">DDNS</span></div><div class="address-line"><span id="address-label">公网 IP 地址</span><code id="host-ip">正在获取地址…</code></div><div class="domain-meta"><span class="meta-item"><svg class="icon"><use href="#i-shield"/></svg>DNSHE 专用令牌</span><span class="meta-divider"></span><span id="auto-description">等待配置更新计划</span></div></div>
+            <div class="domain-actions"><button id="update-button" class="button button-white" type="button" disabled><svg class="icon"><use href="#i-refresh"/></svg><span id="update-label">立即更新</span></button><span class="update-hint" id="update-hint">正在读取服务状态</span><button id="toggle-button" class="text-button" type="button" disabled>暂停自动更新</button></div>
+          </article>
+          <div class="metrics">
+            <article class="metric-card"><div class="metric-icon mint"><svg class="icon"><use href="#i-check"/></svg></div><div class="metric-content"><h3>最近成功更新</h3><strong id="last-success">—</strong><p id="last-success-note">等待首次更新</p></div></article>
+            <article class="metric-card"><div class="metric-icon blue"><svg class="icon"><use href="#i-clock"/></svg></div><div class="metric-content"><h3>下次自动更新</h3><strong id="next-update">—</strong><p id="next-update-note">正在读取计划</p></div></article>
+            <article class="metric-card"><div class="metric-icon lilac"><svg class="icon"><use href="#i-activity"/></svg></div><div class="metric-content"><h3>更新成功率</h3><strong id="success-rate">—</strong><p><span id="total-count">0</span> 次请求 <span class="metric-separator">·</span> <span id="failure-count">0</span> 次失败</p></div></article>
+          </div>
+        </section>
+        <div class="configuration-grid">
+          <section id="configuration" class="panel configuration-panel" aria-labelledby="configuration-title">
+            <div class="panel-header"><div><h2 id="configuration-title">解析配置</h2><p>管理当前记录与更新频率</p></div><span class="subtle-badge">单记录模式</span></div>
+            <form id="configuration-form">
+              <div class="form-grid"><div class="field"><label for="domain-field">域名</label><input id="domain-field" name="domain" type="text" value="" placeholder="blog.example.com" maxlength="253" autocomplete="off" autocapitalize="none" spellcheck="false" required /></div><div class="field"><label for="record-type-input">记录类型</label><select id="record-type-input" name="recordType"><option value="AAAA">AAAA · IPv6</option><option value="A">A · IPv4</option></select></div></div>
+              <div class="field"><label for="address-source-input">IP 地址来源</label><select id="address-source-input" name="addressSource"><option value="public">自动获取公网 IP</option><option value="host" id="host-source-option">Windows 宿主机 IPv6</option><option value="manual">手动指定 IP 地址</option></select><p id="source-help" class="field-help">每次执行更新时，获取当前网络的公网地址。</p></div>
+              <div class="field" id="manual-ip-group" hidden><label for="manual-ip-input">公网 IP 地址</label><input id="manual-ip-input" name="manualIp" type="text" placeholder="填写与记录类型对应的公网 IP" autocomplete="off" autocapitalize="none" spellcheck="false" /><p class="field-help">A 记录填写公网 IPv4，AAAA 记录填写公网 IPv6。</p></div>
+              <div id="host-settings-group" class="form-grid" hidden><div class="field"><label for="host-interface-input">宿主机网卡索引</label><input id="host-interface-input" name="hostInterfaceIndex" type="number" min="0" step="1" value="0" /><p class="field-help">填 0 自动选择默认 IPv6 网卡。</p></div><div class="field"><label for="host-suffix-input">IPv6 地址分配方式</label><select id="host-suffix-input" name="hostSuffixOrigin"><option value="Dhcp">DHCP · 稳定地址</option><option value="Link">Link · 链路分配</option></select></div></div>
+              <div class="field interval-field"><label for="interval-input">自动更新间隔</label><div class="interval-control"><div class="input-unit"><input id="interval-input" name="intervalMinutes" type="number" min="5" max="1440" step="1" value="5" required /><span>分钟</span></div><div class="interval-presets" aria-label="常用更新间隔"><button type="button" data-interval="5" class="preset active">5 分钟</button><button type="button" data-interval="10" class="preset">10 分钟</button><button type="button" data-interval="30" class="preset">30 分钟</button></div></div><p class="field-help">支持 5–1440 分钟。手动更新同样遵守至少 5 分钟的请求间隔。</p></div>
+              <div class="field token-field"><div class="token-label"><label for="token-input">DNSHE DDNS 专用 Token</label><span id="token-badge" class="badge badge-neutral">读取中</span></div><input id="token-input" name="token" type="password" value="" placeholder="输入令牌；留空保留现有令牌" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="token-help" /><p id="token-help" class="field-help">使用 DNSHE 为目标域名及记录类型签发的 DDNS 令牌。保存后不再回显。</p><p id="token-identity-note" class="field-help token-warning" hidden>域名或记录类型已修改，请同时填写与新记录绑定的 Token。</p></div>
+              <div class="form-footer"><span id="config-status" class="form-status" aria-live="polite">配置已保存</span><div class="form-buttons"><button type="button" id="reset-button" class="button button-quiet" hidden>取消</button><button type="submit" id="save-button" class="button button-primary" disabled>保存配置<svg class="icon"><use href="#i-arrow"/></svg></button></div></div>
+            </form>
+          </section>
+          <section class="panel host-panel" aria-labelledby="host-title"><div class="panel-header"><div><h2 id="host-title">地址状态</h2><p>公网地址来源与更新准备情况</p></div><svg class="icon panel-header-icon"><use href="#i-server"/></svg></div><div class="host-status-line"><span id="host-status-icon" class="host-check"><svg class="icon"><use href="#i-check"/></svg></span><div><strong id="host-status">正在检查地址</strong><span id="host-status-description">读取地址来源状态</span></div></div><dl class="detail-list"><div><dt>地址来源</dt><dd id="address-source">—</dd></div><div><dt>网络接口</dt><dd id="host-interface">—</dd></div><div><dt>最近获取</dt><dd id="host-updated">—</dd></div><div><dt>记录类型</dt><dd id="record-detail">—</dd></div><div><dt>自动更新</dt><dd id="enabled-status">—</dd></div></dl><div class="host-note"><svg class="icon"><use href="#i-info"/></svg><p id="host-note">配置域名、记录类型和专用令牌，保存后即可启用自动更新。</p></div></section>
+        </div>
+        <section id="logs" class="panel log-panel" aria-labelledby="logs-title"><div class="panel-header log-header"><div><h2 id="logs-title">更新日志<span id="log-count" class="count-badge">0</span></h2><p>记录每一次自动检查与手动更新</p></div><div class="filter-tabs" role="group" aria-label="筛选更新日志"><button type="button" data-filter="all" class="active" aria-pressed="true">全部</button><button type="button" data-filter="success" aria-pressed="false">成功</button><button type="button" data-filter="failure" aria-pressed="false">失败</button></div></div><div class="table-scroll"><table><thead><tr><th>执行时间</th><th>状态</th><th>触发方式</th><th>IP 地址 / 结果</th><th class="duration-heading">耗时</th></tr></thead><tbody id="log-body"></tbody></table><div id="empty-logs" class="empty-state"><span class="empty-icon"><svg class="icon"><use href="#i-log"/></svg></span><strong id="empty-title">暂无更新记录</strong><p id="empty-description">服务执行更新后，结果会自动显示在这里。</p></div></div><div class="log-footer"><span><span class="status-dot"></span>每 5 秒自动刷新</span><span id="last-refresh">等待同步</span></div></section>
+        <footer class="page-footer"><span>NUX DDNS · DNSHE 控制台</span><span>地址自动同步 · 连接始终在线</span></footer>
+      </main>
+    </div>
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  </body>
+</html>
