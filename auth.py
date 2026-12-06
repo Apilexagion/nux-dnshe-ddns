@@ -62,8 +62,8 @@ class AuthManager:
 
     @staticmethod
     def _new_password(value):
-        if not isinstance(value, str) or not 12 <= len(value) <= 128 or any(char in value for char in "\x00\r\n"):
-            raise AuthError(400, "新密码须为 12–128 个字符，不能包含换行或空字符。")
+        if not isinstance(value, str) or not 6 <= len(value) <= 128 or any(char in value for char in "\x00\r\n"):
+            raise AuthError(400, "新密码须为 6–128 个字符，不能包含换行或空字符。")
         try:
             value.encode("utf-8")
         except UnicodeError:

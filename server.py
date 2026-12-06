@@ -584,6 +584,7 @@ def create_server(controller, host="127.0.0.1", port=6789, public_origin=None, p
                   auth=None, public_path="/"):
     public_origin, public_authority, proxy_secret = _proxy_policy(public_origin, proxy_secret)
     public_path = _public_path(public_path)
+    page_routes = ("/", "/overview", "/configuration", "/logs", "/account")
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "DNSHE-Dashboard"
@@ -695,13 +696,18 @@ def create_server(controller, host="127.0.0.1", port=6789, public_origin=None, p
                         status["csrfToken"] = self.auth_session["csrfToken"]
                     self._reply(200, status)
                     return
+                if path.endswith("/") and path[:-1] in page_routes[1:]:
+                    prefix = public_path if self.public_access else "/"
+                    self._reply(308, b"", "text/plain; charset=utf-8",
+                                {"Location": prefix + path.strip("/")})
+                    return
                 index = "login.html" if auth is not None and not (self.auth_session and self.auth_session["authenticated"]) else "index.html"
-                assets = {"/": (index, "text/html; charset=utf-8"),
-                          "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+                assets = {route: (index, "text/html; charset=utf-8") for route in page_routes}
+                assets.update({"/app.js": ("app.js", "text/javascript; charset=utf-8"),
                           "/login.js": ("login.js", "text/javascript; charset=utf-8"),
                           "/auth.css": ("auth.css", "text/css; charset=utf-8"),
                           "/styles.css": ("styles.css", "text/css; charset=utf-8"),
-                          "/favicon.svg": ("favicon.svg", "image/svg+xml")}
+                          "/favicon.svg": ("favicon.svg", "image/svg+xml")})
                 if path not in assets:
                     raise ApiError(404, "页面不存在。")
                 name, content_type = assets[path]

@@ -2,6 +2,7 @@
 
 (() => {
   const $ = (id) => document.getElementById(id);
+  const applicationBase = new URL("./", document.currentScript.src);
   let session = null;
   let busy = false;
   let redirecting = false;
@@ -26,7 +27,7 @@
         options.headers = { "Content-Type": "application/json", "X-CSRF-Token": session?.csrfToken || "" };
         options.body = JSON.stringify(body);
       }
-      const response = await fetch(`./${path.replace(/^\/+/, "")}`, options);
+      const response = await fetch(new URL(path.replace(/^\/+/, ""), applicationBase), options);
       const data = await response.json();
       if (!response.ok) {
         const error = new Error(data.error || `请求失败（${response.status}）`);
@@ -39,7 +40,7 @@
   function enterDashboard() {
     redirecting = true;
     $("login-password").value = "";
-    window.location.replace("./");
+    window.location.reload();
   }
   async function loadSession() {
     $("retry-session-button").hidden = true;

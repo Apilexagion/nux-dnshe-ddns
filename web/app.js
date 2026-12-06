@@ -2,6 +2,7 @@
 
 (() => {
   const $ = (id) => document.getElementById(id);
+  const applicationBase = new URL("./", document.currentScript.src);
   const svgNS = "http://www.w3.org/2000/svg";
   const clockFormatter = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
   const dateFormatter = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" });
@@ -75,7 +76,7 @@
         options.headers = { "Content-Type": "application/json", "X-CSRF-Token": authSession?.csrfToken || "" };
         options.body = JSON.stringify(body);
       }
-      const response = await fetch(`./${path.replace(/^\/+/, "")}`, options);
+      const response = await fetch(new URL(path.replace(/^\/+/, ""), applicationBase), options);
       if (response.status === 401) {
         returnToLogin();
         const error = new Error("登录已失效，请重新登录");
@@ -352,7 +353,7 @@
     redirecting = true;
     clearSensitiveDrafts();
     authSession = null;
-    window.location.replace("./");
+    window.location.reload();
   }
   function accountControls() {
     const unavailable = !authSession?.authenticated || busy.account || busy.logout || redirecting;
@@ -395,7 +396,7 @@
     let validationError = "";
     if (!/^[A-Za-z0-9._-]{3,64}$/.test(username)) validationError = "用户名须为 3–64 个字母、数字、点、下划线或短横线。";
     else if (!currentPassword) validationError = "请输入当前密码以确认修改。";
-    else if (newPassword && (newPassword.length < 12 || newPassword.length > 128)) validationError = "新密码长度须为 12–128 个字符。";
+    else if (newPassword && (newPassword.length < 6 || newPassword.length > 128)) validationError = "新密码长度须为 6–128 个字符。";
     else if (newPassword !== confirmation) validationError = "两次输入的新密码不一致。";
     if (validationError) { text("account-error", validationError); $("account-error").hidden = false; return; }
     busy.account = true;
@@ -463,7 +464,7 @@
     if (!state || !connected || busy.toggle || busy.save) return;
     if (!state.config.enabled && (!state.domain || !state.tokenConfigured)) {
       toast("请先在解析配置中保存域名与 DDNS 专用令牌", true);
-      $("configuration").scrollIntoView({ behavior: "smooth", block: "start" });
+      navigate("configuration");
       $(state.domain ? "token-input" : "domain-field").focus({ preventScroll: true });
       return;
     }
@@ -496,21 +497,68 @@
     });
   }
   const navigation = [...document.querySelectorAll(".nav-link")];
+  const routeLinks = [...document.querySelectorAll("[data-route]")];
+  const routePages = [...document.querySelectorAll("[data-page]")];
+  const routes = {
+    overview: { title: "运行概览", eyebrow: "DYNAMIC DNS", description: "域名解析状态、自动更新与运行记录，尽在这里。" },
+    configuration: { title: "解析配置", eyebrow: "DNS CONFIGURATION", description: "配置域名、专用令牌与地址来源，让解析自动保持同步。" },
+    logs: { title: "更新日志", eyebrow: "UPDATE HISTORY", description: "查看每次更新结果，追踪地址变化与运行情况。" },
+    account: { title: "账号设置", eyebrow: "ACCOUNT SECURITY", description: "管理后台登录账号与密码，安全访问你的控制台。" },
+  };
+  let activePage = null;
+  function routeFromLocation() {
+    const legacyRoute = window.location.hash.slice(1);
+    if (Object.hasOwn(routes, legacyRoute)) return legacyRoute;
+    const relativePath = window.location.pathname.startsWith(applicationBase.pathname)
+      ? window.location.pathname.slice(applicationBase.pathname.length).replace(/^\/+|\/+$/g, "") : "";
+    return Object.hasOwn(routes, relativePath) ? relativePath : "overview";
+  }
+  function navigate(page, { replace = false, syncUrl = true, scroll = true, focus = false } = {}) {
+    if (!Object.hasOwn(routes, page)) page = "overview";
+    if (activePage === "account" && page !== "account") {
+      for (const id of ["current-password-input", "new-password-input", "confirm-password-input"]) $(id).value = "";
+      markAccountDirty();
+    }
+    if (syncUrl) {
+      const destination = new URL(page, applicationBase);
+      destination.search = window.location.search;
+      if (destination.href !== window.location.href) window.history[replace ? "replaceState" : "pushState"](null, "", destination);
+    }
+    activePage = page;
+    for (const panel of routePages) panel.hidden = panel.dataset.page !== page;
+    for (const link of navigation) {
+      const active = link.dataset.route === page;
+      link.classList.toggle("active", active);
+      if (active) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    }
+    const route = routes[page];
+    text("page-title", route.title);
+    text("page-eyebrow", route.eyebrow);
+    text("page-description", route.description);
+    text("breadcrumb-page", route.title);
+    document.title = `${route.title} · NUX DDNS`;
+    if (scroll) window.scrollTo({ top: 0, behavior: "auto" });
+    if (focus) $("page-title").focus({ preventScroll: true });
+  }
+  for (const link of routeLinks) {
+    link.href = new URL(link.dataset.route, applicationBase).href;
+    link.addEventListener("click", (event) => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      navigate(link.dataset.route, { focus: true });
+    });
+  }
+  window.addEventListener("popstate", () => navigate(routeFromLocation(), { syncUrl: false }));
+  window.addEventListener("hashchange", () => {
+    if (Object.hasOwn(routes, window.location.hash.slice(1))) navigate(routeFromLocation(), { replace: true });
+  });
+  navigate(routeFromLocation(), { replace: true, scroll: false });
   const localAccess = ["localhost", "127.0.0.1", "[::1]", "::1"].includes(window.location.hostname);
   text("console-location-label", localAccess ? "本机控制台" : "当前控制台");
   text("connection-address", window.location.host);
   $("connection-address").title = window.location.host + window.location.pathname;
   text("access-label", localAccess ? "LOCAL" : window.location.protocol === "https:" ? "HTTPS" : "HTTP");
-  function activateNavigation(hash) {
-    for (const link of navigation) { link.classList.toggle("active", link.getAttribute("href") === hash); }
-  }
-  for (const link of navigation) { link.addEventListener("click", () => activateNavigation(link.getAttribute("href"))); }
-  if ("IntersectionObserver" in window) {
-    const observer = new IntersectionObserver((entries) => {
-      for (const entry of entries) { if (entry.isIntersecting) activateNavigation(`#${entry.target.id}`); }
-    }, { rootMargin: "-12% 0px -65% 0px" });
-    for (const id of ["overview", "configuration", "logs", "account"]) observer.observe($(id));
-  }
   document.addEventListener("visibilitychange", () => { if (!document.hidden) void refreshStatus(); });
   window.addEventListener("online", () => { void refreshStatus(); });
   window.addEventListener("beforeunload", (event) => { if (!redirecting && (dirty || accountDirty)) { event.preventDefault(); event.returnValue = ""; } });

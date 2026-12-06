@@ -173,6 +173,41 @@ class AuthenticationTests(Fixture):
         stale.cookie, stale.csrf = anonymous_cookie, anonymous_csrf
         self.assertEqual(401, stale.request('GET', '/api/status')[0])
 
+    def test_page_routes_show_login_until_authenticated_locally_and_through_proxy(self):
+        for browser in [self.browser, Browser(self.start_server(public=True), public=True)]:
+            with self.subTest(public=browser.public):
+                for route in ['overview', 'configuration', 'logs', 'account']:
+                    code, headers, html = browser.request('GET', '/' + route)
+                    self.assertEqual(200, code)
+                    self.assertIn('text/html', headers['Content-Type'])
+                    self.assertIn('id="login-form"', html)
+                    self.assertNotIn('id="configuration-form"', html)
+                    self.assertNotIn('WWW-Authenticate', headers)
+                    self.assertNotIn(self.token, html)
+                self.assertEqual(401, browser.request('GET', '/api/status')[0])
+                self.assert_login(browser)
+                for route in ['overview', 'configuration', 'logs', 'account']:
+                    code, headers, html = browser.request('GET', '/' + route)
+                    self.assertEqual(200, code)
+                    self.assertIn('text/html', headers['Content-Type'])
+                    self.assertIn('id="configuration-form"', html)
+                    self.assertNotIn('id="login-form"', html)
+                    self.assertNotIn(self.token, html)
+                for path in ['/unknown', '/configuration/settings', '/overview.js', '/api/overview']:
+                    self.assertEqual(404, browser.request('GET', path)[0], path)
+
+    def test_page_route_trailing_slash_redirects_stay_inside_the_access_prefix(self):
+        for browser in [self.browser, Browser(self.start_server(public=True), public=True)]:
+            prefix = '/ddns' if browser.public else ''
+            for route in ['overview', 'configuration', 'logs', 'account']:
+                with self.subTest(public=browser.public, route=route):
+                    code, headers, _ = browser.request('GET', '/' + route + '/')
+                    self.assertEqual(308, code)
+                    self.assertEqual(prefix + '/' + route, headers['Location'])
+                    self.assertNotIn('WWW-Authenticate', headers)
+            for path in ['/unknown/', '/configuration/settings/', '/login.js/']:
+                self.assertEqual(404, browser.request('GET', path)[0], path)
+
     def test_wrong_password_and_unknown_username_share_generic_error_and_rate_limit(self):
         self.browser.session()
         with patch('auth.SOURCE_LIMIT', 2), patch('auth.GLOBAL_LIMIT', 20):
@@ -263,6 +298,18 @@ class AuthenticationTests(Fixture):
         self.assertEqual(401, self.browser.login(USERNAME, PASSWORD)[0])
         self.assert_login(username='replacement-admin', password=NEW_PASSWORD)
 
+    def test_six_character_password_can_be_saved_and_used_to_log_in(self):
+        self.assert_login()
+        previous = Browser(self.server)
+        previous.cookie, previous.csrf = self.browser.cookie, self.browser.csrf
+        code, _, result = self.browser.request('POST', '/api/auth/account', {
+            'currentPassword': PASSWORD, 'username': USERNAME, 'newPassword': 'Abc123'})
+        self.assertEqual(200, code, result)
+        self.assertTrue(result['reauthenticate'])
+        self.assertEqual(401, previous.request('GET', '/api/status')[0])
+        self.assertEqual(401, self.browser.login(USERNAME, PASSWORD)[0])
+        self.assert_login(password='Abc123')
+
     def test_username_only_change_keeps_password_and_invalidates_session(self):
         self.assert_login()
         code, _, body = self.browser.request('POST', '/api/auth/account', {
@@ -295,11 +342,16 @@ class AuthenticationTests(Fixture):
         self.assert_login()
         command = [sys.executable, str(Path(__file__).resolve().parents[1] / 'auth.py'),
                    'set-admin', '--data-dir', str(self.data), '--username', 'cli-admin', '--password-stdin']
-        reset = subprocess.run(command, input=NEW_PASSWORD + '\n', capture_output=True, text=True, timeout=10)
+        six_character_password = 'Cli123'
+        rejected = subprocess.run(command, input='short\n', capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(0, rejected.returncode)
+        self.assertNotIn('short', rejected.stdout + rejected.stderr)
+        self.assertEqual(200, self.browser.request('GET', '/api/status')[0])
+        reset = subprocess.run(command, input=six_character_password + '\n', capture_output=True, text=True, timeout=10)
         self.assertEqual(0, reset.returncode, reset.stderr)
-        self.assertNotIn(NEW_PASSWORD, reset.stdout + reset.stderr)
+        self.assertNotIn(six_character_password, reset.stdout + reset.stderr)
         self.assertEqual(401, self.browser.request('GET', '/api/status')[0])
-        self.assert_login(username='cli-admin', password=NEW_PASSWORD)
+        self.assert_login(username='cli-admin', password=six_character_password)
 
     def test_failed_account_write_preserves_credentials_and_session(self):
         self.assert_login()
