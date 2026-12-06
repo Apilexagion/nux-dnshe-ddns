@@ -14,7 +14,13 @@ cd nux-dnshe-ddns
 docker compose up -d --build
 ```
 
-打开 **http://127.0.0.1:6789/**。首次启动不需要准备 secret 文件，默认未配置域名、未启用自动更新，也不会发送 DNS 更新请求。
+首次启动不需要准备 DNSHE secret 文件，默认未配置域名、未启用自动更新，也不会发送 DNS 更新请求。先在本机终端初始化管理员，按提示输入密码：
+
+```sh
+docker compose exec ddns python3 /app/auth.py set-admin --data-dir /data --username admin
+```
+
+然后打开 **http://127.0.0.1:6789/**，在网页登录。用户名支持 3–64 位字母、数字、点、下划线和连字符；密码为 12–128 个字符。
 
 在页面的「解析配置」中：
 
@@ -83,7 +89,7 @@ Compose 配置了健康检查和日志轮转，每份 Docker 日志最多 2 MB�
 
 ## 数据、访问与备份
 
-默认端口映射为 `127.0.0.1:6789:6789`，内置页面无登录功能，默认仅供本机访问。后台还校验 Host、Origin 和操作用的 CSRF Token；这些检查不能代替登录认证。可按下节配置带登录认证的 HTTPS 反向代理入口。
+默认端口映射为 `127.0.0.1:6789:6789`，本机与域名入口均使用内置网页登录。后台同时校验 Host、Origin、会话与操作用的 CSRF Token。可按下节配置 HTTPS 反向代理入口。
 
 Docker 数据映射如下：
 
@@ -91,6 +97,7 @@ Docker 数据映射如下：
 | --- | --- | --- |
 | `dashboard-data/state.json` | `/data/state.json` | 配置、历史、统计、冷却与调度时间，不包含 DDNS Token。 |
 | `dashboard-data/credentials.json` | `/data/credentials.json` | DDNS Token 及其本地绑定信息。 |
+| `dashboard-data/auth.json` | `/data/auth.json` | 管理员用户名、密码盐与哈希，不保存明文登录密码。 |
 | `state/` | `/run/dnshe-host/` | Windows 采集地址及错误信息，只读挂载到容器。 |
 
 Token 以**明文**写入 `credentials.json`，程序按 POSIX 权限 `0600` 创建文件。在 Windows 或 Docker Desktop 的宿主机共享目录上，还需通过宿主机文件权限限制访问。直接运行 Python 时，默认文件位置为 `data/credentials.json`。
@@ -101,7 +108,7 @@ Token 以**明文**写入 `credentials.json`，程序按 POSIX 权限 `0600` 创
 
 ## 通过域名与 HTTPS 访问（可选）
 
-默认的本机入口 `http://127.0.0.1:6789/` 无需登录，也无需配置域名。增加 HTTPS 入口后，本机入口仍可使用。远程访问需要在可信反向代理上配置登录认证，并由代理向后台传递专用密钥。仓库提供了部署在 `/ddns/` 子路径的 `deploy/Caddyfile.example`。
+默认的本机入口 `http://127.0.0.1:6789/` 无需配置域名。增加 HTTPS 入口后，本机入口仍可使用，两者均通过内置登录页面认证。可信反向代理负责 HTTPS，并向后台传递专用密钥；不需要 Caddy `basic_auth` 或浏览器弹窗认证。仓库提供了部署在 `/ddns/` 子路径的 `deploy/Caddyfile.example`。
 
 ### 配置后台入口与代理密钥
 
@@ -110,9 +117,10 @@ Token 以**明文**写入 `credentials.json`，程序按 POSIX 权限 `0600` 创
 ```dotenv
 DNSHE_PUBLIC_ORIGIN=https://ddns.example.com
 DNSHE_PROXY_SECRET_FILE=/data/proxy-secret
+DNSHE_PUBLIC_PATH=/ddns/
 ```
 
-这里的域名是示例，请替换为自己的域名。`DNSHE_PUBLIC_ORIGIN` 是 HTTPS 的 origin，只包含协议、主机及可选端口，**不包含 `/ddns/` 路径**。后台监听端口和本机回环映射保持原配置。
+这里的域名是示例，请替换为自己的域名。`DNSHE_PUBLIC_ORIGIN` 是 HTTPS 的 origin，只包含协议、主机及可选端口，**不包含 `/ddns/` 路径**。`DNSHE_PUBLIC_PATH` 则是公开访问路径，用于限定登录 Cookie 的范围，根路径部署填 `/`。后台监听端口和本机回环映射保持原配置。
 
 在宿主机创建 `dashboard-data/proxy-secret`，写入一行随机生成的、长度至少 32 个字符的可见 ASCII 密钥，不包含空格。该文件通过现有数据目录映射为容器内的 `/data/proxy-secret`。例如，在项目目录用 Python 生成文件而不把密钥打印到终端：
 
@@ -134,20 +142,32 @@ docker compose up -d --build
 | --- | --- |
 | `DDNS_DOMAIN` | 已解析到服务器的访问域名，例如 `ddns.example.com`，不含协议和路径。 |
 | `DDNS_UPSTREAM` | 后台地址，见下方部署方式说明。 |
-| `DDNS_ADMIN_USER` | 自行设置的登录用户名。 |
-| `DDNS_ADMIN_HASH` | 使用 `caddy hash-password` 为登录密码生成的哈希值。 |
 | `DDNS_PROXY_SECRET` | 与 `dashboard-data/proxy-secret` 文件内容完全一致的密钥。 |
 
-这些变量需要传给 **Caddy 自己**；项目的 `.env` 只负责向 DDNS 容器传递 `DNSHE_PUBLIC_ORIGIN` 与 `DNSHE_PROXY_SECRET_FILE`，不会自动配置另一个 Caddy 进程。
+这些变量需要传给 **Caddy 自己**；项目的 `.env` 向 DDNS 容器传递 `DNSHE_PUBLIC_ORIGIN`、`DNSHE_PROXY_SECRET_FILE` 与 `DNSHE_PUBLIC_PATH`，不会自动配置另一个 Caddy 进程。
 
 - **Caddy 在宿主机运行**：设置 `DDNS_UPSTREAM=127.0.0.1:6789`。
 - **Caddy 在 Docker 中运行**：将 Caddy 加入外部网络 `dnshe-ddns_default`，设置 `DDNS_UPSTREAM=ddns:6789`，或使用默认容器名 `dnshe-ddns-ddns-1:6789`；容器内的 `127.0.0.1` 指向 Caddy 自身。
 
-Caddy 示例会申请并续期 HTTPS 证书，把 `/ddns` 重定向到 `/ddns/`，对整个 `/ddns/*` 执行 `basic_auth`，然后去掉 `/ddns` 前缀转发到后台。它会覆盖 `X-DDNS-Proxy-Secret` 为配置密钥、移除登录用的 `Authorization`，并保留原始 `Host` 和浏览器 `Origin`。
+Caddy 示例会申请并续期 HTTPS 证书，把 `/ddns` 重定向到 `/ddns/`，然后去掉 `/ddns` 前缀转发到后台。它会覆盖 `X-DDNS-Proxy-Secret` 为配置密钥、移除旧的 `Authorization`，并保留原始 `Host` 和浏览器 `Origin`。
 
-打开 `https://ddns.example.com/ddns/`，使用自行设置的用户名和密码登录。登录认证必须覆盖页面、静态资源和 `/ddns/api/*` 的全部请求；不要另设绕过认证的 API 路由。后台要求域名 Host 与配置 origin 对应，外部请求必须带有正确代理密钥；保存配置和执行更新还要求 `Origin` 与配置的 HTTPS origin 完全一致，并通过 CSRF 校验。代理密钥不会替代面向用户的登录认证。
+打开 `https://ddns.example.com/ddns/`，在登录页面输入管理员账号。后台要求域名 Host 与配置 origin 对应，外部请求必须带有正确代理密钥；配置与日志等敏感 API 还要求已登录的会话，保存配置和执行更新须通过同源与 CSRF 校验。代理密钥不会替代面向用户的登录认证。未初始化管理员时，只能通过本机终端初始化，不提供远程注册。
 
 如果已有网站和 Caddy，可把示例的 `/ddns/` 路由并入同一站点：复用现有域名解析和证书，不需要为子路径添加 DNS 记录。将 `DNSHE_PUBLIC_ORIGIN` 设为该站点的 origin，并把原网站路由放在最后的 `handle` 中。
+
+## 修改与重置登录账号
+
+登录后打开“账号设置”，输入当前密码，再修改用户名或设置新密码。新密码留空表示只修改用户名。保存会使所有登录会话失效，请使用新账号重新登录。右上角可退出登录。
+
+忘记密码时，在服务器本机执行初始化时的命令，即可重置用户名和密码：
+
+```sh
+docker compose exec ddns python3 /app/auth.py set-admin --data-dir /data --username admin
+```
+
+重置后旧会话失效，无需重启容器。直接运行 Python 时，使用 `python auth.py set-admin --data-dir data --username admin`。不要手工修改 `auth.json` 的哈希字段。旧部署的 `domain-login.txt` 只是备忘文件，修改它不会变更实际账号密码；通过网页改密后，备忘也不会自动更新。
+
+密码通过带随机盐的 PBKDF2 哈希存储；登录会话保存在服务内存中，最长 8 小时，重启需重新登录。域名入口 Cookie 使用 Secure、HttpOnly、SameSite=Strict，并限定到公开路径。登录失败有请求频率限制。
 
 ## 直接运行 Python（可选）
 
@@ -156,6 +176,7 @@ Caddy 示例会申请并续期 HTTPS 证书，把 `/ddns` 重定向到 `/ddns/`�
 直接运行前，先停止占用同一端口的 Docker 实例。在项目目录执行：
 
 ```sh
+python auth.py set-admin --data-dir data --username admin
 python server.py
 ```
 
@@ -169,6 +190,7 @@ python server.py
 | `DNSHE_HOST_DIR` | 项目内 `state/` | `host` 模式读取地址的目录。 |
 | `DNSHE_PUBLIC_ORIGIN` | 未设置 | 可选的 HTTPS origin，不包含路径；须配合代理密钥文件使用。 |
 | `DNSHE_PROXY_SECRET_FILE` | 未设置 | 可信代理密钥文件路径；须与公开 origin 同时设置。 |
+| `DNSHE_PUBLIC_PATH` | `/` | 域名入口路径及 Cookie 范围，子路径部署例如 `/ddns/`。 |
 
 若直接运行 Python 并复用已安装的 Windows 采集任务，应让 `DNSHE_DATA_DIR` 指向 `dashboard-data/`，与采集脚本读取的页面配置路径一致。示例：
 
@@ -184,6 +206,7 @@ python server.py
 ```sh
 python -m unittest discover -s tests -v
 node --check web/app.js
+node --check web/login.js
 docker compose config --quiet
 docker build -t nux-dnshe-ddns:test .
 ```
@@ -195,6 +218,7 @@ GitHub Actions 的 `Test and build` 工作流在 push、pull request 及手动�
 主要文件：
 
 - `server.py`：HTTP 后台、配置持久化、地址获取与更新调度。
+- `auth.py`：管理员账号、密码哈希、登录会话与本地重置命令。
 - `web/`：无外部依赖的网页控制台。
 - `Start-IPv6.ps1`、`Export-HostIPv6.ps1`：可选的 Windows 宿主机采集。
 - `tests/`：Python 单元测试与 HTTP 测试。

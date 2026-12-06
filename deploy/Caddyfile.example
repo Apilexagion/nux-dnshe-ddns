@@ -4,10 +4,9 @@
     encode zstd gzip
     redir /ddns /ddns/ 308
 
+    # Use DNSHE_PUBLIC_PATH=/ddns/ in the DDNS backend.
+    # Login and account settings are handled by the application.
     handle_path /ddns/* {
-        basic_auth {
-            {$DDNS_ADMIN_USER} {$DDNS_ADMIN_HASH}
-        }
         reverse_proxy {$DDNS_UPSTREAM} {
             header_up X-DDNS-Proxy-Secret {$DDNS_PROXY_SECRET}
             header_up -Authorization

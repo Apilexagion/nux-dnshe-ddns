@@ -14,7 +14,10 @@
   let requestVersion = 0;
   let logSignature = "";
   let toastTimer;
-  const busy = { save: false, toggle: false, update: false, refresh: false };
+  let authSession = null;
+  let accountDirty = false;
+  let redirecting = false;
+  const busy = { save: false, toggle: false, update: false, refresh: false, account: false, logout: false, session: false };
   const formFields = ["domain", "recordType", "addressSource", "manualIp", "hostInterfaceIndex", "hostSuffixOrigin", "intervalMinutes"];
   const sourceLabels = { host: "Windows 宿主机 IPv6", public: "自动获取公网 IP", manual: "手动指定 IP 地址" };
 
@@ -69,10 +72,16 @@
       const options = { signal: controller.signal, cache: "no-store", credentials: "same-origin" };
       if (body !== undefined) {
         options.method = "POST";
-        options.headers = { "Content-Type": "application/json", "X-CSRF-Token": state?.csrfToken || "" };
+        options.headers = { "Content-Type": "application/json", "X-CSRF-Token": authSession?.csrfToken || "" };
         options.body = JSON.stringify(body);
       }
       const response = await fetch(`./${path.replace(/^\/+/, "")}`, options);
+      if (response.status === 401) {
+        returnToLogin();
+        const error = new Error("登录已失效，请重新登录");
+        error.redirected = true;
+        throw error;
+      }
       const data = await response.json();
       if (!response.ok) {
         const error = new Error(data.error || `请求失败（${response.status}）`);
@@ -126,6 +135,8 @@
   }
 
   async function refreshStatus({ manual = false } = {}) {
+    if (redirecting) return;
+    if (!authSession?.authenticated) { await initializeSession(); return; }
     const version = ++requestVersion;
     if (manual) { busy.refresh = true; $("refresh-button").classList.add("spinning"); $("refresh-button").disabled = true; }
     try {
@@ -134,6 +145,7 @@
       applyStatus(data);
       if (manual) toast("运行状态已刷新");
     } catch (error) {
+      if (error.redirected) return;
       if (version !== requestVersion) return;
       setConnection(false);
       if (manual) toast(error.name === "AbortError" ? "连接超时，请稍后重试" : "无法读取后台状态，请检查容器是否运行", true);
@@ -320,6 +332,7 @@
       applyStatus(data);
       toast(kind === "save" ? data.config.enabled ? "解析配置已保存" : "解析配置已保存，可恢复自动更新" : data.config.enabled ? "自动更新已恢复" : "自动更新已暂停，仍可手动更新");
     } catch (error) {
+      if (error.redirected) return;
       if (kind === "save") { text("config-status", "保存失败，请重试"); $("config-status").className = "form-status error"; }
       toast(error.name === "AbortError" ? "请求超时，请刷新状态后重试" : error.message, true);
     } finally {
@@ -328,6 +341,94 @@
       tick();
     }
   }
+
+  function clearSensitiveDrafts() {
+    for (const id of ["token-input", "current-password-input", "new-password-input", "confirm-password-input"]) $(id).value = "";
+    dirty = false;
+    accountDirty = false;
+  }
+  function returnToLogin() {
+    if (redirecting) return;
+    redirecting = true;
+    clearSensitiveDrafts();
+    authSession = null;
+    window.location.replace("./");
+  }
+  function accountControls() {
+    const unavailable = !authSession?.authenticated || busy.account || busy.logout || redirecting;
+    for (const id of ["account-username-input", "current-password-input", "new-password-input", "confirm-password-input"]) $(id).disabled = unavailable;
+    $("account-save-button").disabled = unavailable;
+    $("logout-button").disabled = unavailable;
+    $("account-save-button").classList.toggle("is-loading", busy.account);
+  }
+  function markAccountDirty() {
+    accountDirty = $("account-username-input").value !== (authSession?.username || "") || ["current-password-input", "new-password-input", "confirm-password-input"].some((id) => $(id).value.length > 0);
+    const newPassword = $("new-password-input").value;
+    const confirmation = $("confirm-password-input").value;
+    $("confirm-password-input").required = newPassword.length > 0;
+    $("confirm-password-input").setCustomValidity(confirmation !== newPassword ? "两次输入的新密码不一致。" : "");
+    $("account-error").hidden = true;
+  }
+  async function initializeSession() {
+    if (busy.session || redirecting) return;
+    busy.session = true;
+    try {
+      authSession = await api("api/auth/session");
+      if (!authSession.authenticated) { returnToLogin(); return; }
+      text("current-username", authSession.username);
+      $("current-username").title = authSession.username;
+      if (!accountDirty) $("account-username-input").value = authSession.username;
+      accountControls();
+      await refreshStatus();
+    } catch (error) {
+      if (!error.redirected) setConnection(false);
+    } finally { busy.session = false; }
+  }
+  for (const id of ["account-username-input", "current-password-input", "new-password-input", "confirm-password-input"]) $(id).addEventListener("input", markAccountDirty);
+  $("account-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!authSession?.authenticated || busy.account || busy.logout || redirecting) return;
+    const username = $("account-username-input").value;
+    const currentPassword = $("current-password-input").value;
+    const newPassword = $("new-password-input").value;
+    const confirmation = $("confirm-password-input").value;
+    let validationError = "";
+    if (!/^[A-Za-z0-9._-]{3,64}$/.test(username)) validationError = "用户名须为 3–64 个字母、数字、点、下划线或短横线。";
+    else if (!currentPassword) validationError = "请输入当前密码以确认修改。";
+    else if (newPassword && (newPassword.length < 12 || newPassword.length > 128)) validationError = "新密码长度须为 12–128 个字符。";
+    else if (newPassword !== confirmation) validationError = "两次输入的新密码不一致。";
+    if (validationError) { text("account-error", validationError); $("account-error").hidden = false; return; }
+    busy.account = true;
+    accountControls();
+    $("account-error").hidden = true;
+    $("account-save-button").replaceChildren(document.createTextNode("正在保存…"), icon("refresh"));
+    try {
+      await api("api/auth/account", { currentPassword, username, newPassword });
+      clearSensitiveDrafts();
+      returnToLogin();
+    } catch (error) {
+      if (error.redirected) return;
+      text("account-error", error.name === "AbortError" ? "请求超时，请尝试重新登录后确认账号是否已变更。" : error.message);
+      $("account-error").hidden = false;
+      $("current-password-input").value = "";
+    } finally {
+      busy.account = false;
+      $("account-save-button").replaceChildren(document.createTextNode("保存账号设置"), icon("arrow"));
+      accountControls();
+    }
+  });
+  $("logout-button").addEventListener("click", async () => {
+    if (!authSession?.authenticated || busy.logout || busy.account || redirecting) return;
+    busy.logout = true;
+    accountControls();
+    clearSensitiveDrafts();
+    try {
+      await api("api/auth/logout", {});
+      returnToLogin();
+    } catch (error) {
+      if (!error.redirected) toast(error.name === "AbortError" ? "退出请求超时，请重试" : error.message, true);
+    } finally { busy.logout = false; accountControls(); }
+  });
 
   $("refresh-button").addEventListener("click", () => { void refreshStatus({ manual: true }); });
   for (const id of ["domain-field", "record-type-input", "address-source-input", "manual-ip-input", "host-interface-input", "host-suffix-input", "interval-input", "token-input"]) {
@@ -378,6 +479,7 @@
       await refreshStatus();
       setTimeout(() => { void refreshStatus(); }, 1500);
     } catch (error) {
+      if (error.redirected) return;
       if (error.status === 429 && Number.isFinite(Number(error.retryAfter))) { state.scheduler.cooldownUntil = now() + Number(error.retryAfter); }
       toast(error.name === "AbortError" ? "请求超时，请刷新状态确认执行结果" : error.message, true);
     } finally { busy.update = false; tick(); }
@@ -407,12 +509,13 @@
     const observer = new IntersectionObserver((entries) => {
       for (const entry of entries) { if (entry.isIntersecting) activateNavigation(`#${entry.target.id}`); }
     }, { rootMargin: "-12% 0px -65% 0px" });
-    for (const id of ["overview", "configuration", "logs"]) observer.observe($(id));
+    for (const id of ["overview", "configuration", "logs", "account"]) observer.observe($(id));
   }
   document.addEventListener("visibilitychange", () => { if (!document.hidden) void refreshStatus(); });
   window.addEventListener("online", () => { void refreshStatus(); });
-  window.addEventListener("beforeunload", (event) => { if (dirty) { event.preventDefault(); event.returnValue = ""; } });
+  window.addEventListener("beforeunload", (event) => { if (!redirecting && (dirty || accountDirty)) { event.preventDefault(); event.returnValue = ""; } });
   setInterval(tick, 1000);
-  setInterval(() => { if (!document.hidden && !busy.save && !busy.toggle) void refreshStatus(); }, 5000);
-  void refreshStatus();
+  setInterval(() => { if (!document.hidden && !busy.save && !busy.toggle && !busy.account && !busy.logout && !redirecting) void refreshStatus(); }, 5000);
+  accountControls();
+  void initializeSession();
 })();

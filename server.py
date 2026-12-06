@@ -15,7 +15,10 @@ import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.cookies import SimpleCookie, CookieError
 from urllib.parse import urlsplit
+
+from auth import AuthError, AuthManager, COOKIE_NAME
 
 MIN_INTERVAL = 300
 WEB_DIR = Path(__file__).parent / "web"
@@ -571,8 +574,16 @@ def _proxy_policy(public_origin, proxy_secret):
     return canonical_origin, authority, proxy_secret
 
 
-def create_server(controller, host="127.0.0.1", port=6789, public_origin=None, proxy_secret=None):
+def _public_path(value):
+    if not isinstance(value, str) or len(value) > 256 or not re.fullmatch(r"/(?:[A-Za-z0-9_-]{1,64}/)*", value):
+        raise ValueError("DNSHE_PUBLIC_PATH must be a slash-delimited path ending in '/', such as /ddns/.")
+    return value
+
+
+def create_server(controller, host="127.0.0.1", port=6789, public_origin=None, proxy_secret=None,
+                  auth=None, public_path="/"):
     public_origin, public_authority, proxy_secret = _proxy_policy(public_origin, proxy_secret)
+    public_path = _public_path(public_path)
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "DNSHE-Dashboard"
@@ -581,6 +592,36 @@ def create_server(controller, host="127.0.0.1", port=6789, public_origin=None, p
         def log_message(self, format, *args):
             # No request bodies, cookies or authentication values in access logs.
             pass
+
+        def _cookie_token(self):
+            raw = self.headers.get("Cookie", "")
+            if len(raw) > 8192 or len(self.headers.get_all("Cookie", [])) > 1:
+                return None
+            if sum(part.strip().split("=", 1)[0] == COOKIE_NAME for part in raw.split(";")) != 1:
+                return None
+            try:
+                cookie = SimpleCookie()
+                cookie.load(raw)
+                value = cookie.get(COOKIE_NAME)
+                return value.value if value and re.fullmatch(r"[A-Za-z0-9_-]{43}", value.value) else None
+            except CookieError:
+                return None
+
+        def _session_cookie(self, session):
+            cookie = SimpleCookie()
+            cookie[COOKIE_NAME] = session["token"]
+            value = cookie[COOKIE_NAME]
+            value["path"] = public_path if self.public_access else "/"
+            value["httponly"] = True
+            value["samesite"] = "Strict"
+            value["max-age"] = max(0, math.ceil(session["expiresAt"] - auth.clock()))
+            if self.public_access:
+                value["secure"] = True
+            return {"Set-Cookie": value.OutputString()}
+
+        def _require_login(self):
+            if auth is not None and (not self.auth_session or not self.auth_session["authenticated"]):
+                raise ApiError(401, "请先登录管理后台。")
 
         def _reply(self, code, body, content_type="application/json; charset=utf-8", extra=None):
             if not isinstance(body, bytes):
@@ -619,31 +660,53 @@ def create_server(controller, host="127.0.0.1", port=6789, public_origin=None, p
                     raise ApiError(403, "请通过受信任的反向代理访问此后台。")
             elif not valid_host:
                 raise ApiError(403, "拒绝访问此后台，请使用本机地址或已配置的 HTTPS 入口。")
+            self.public_access = public_access
+            self.auth_session = auth.get_session(self._cookie_token()) if auth is not None else None
             if mutation:
+                if auth is not None and self.path != "/api/auth/login":
+                    self._require_login()
                 origins = self.headers.get_all("Origin", [])
-                allowed_origins = (public_origin,) if public_access else (None, "http://" + host_header)
+                allowed_origins = ((public_origin,) if public_access else
+                                   ("http://" + host_header,) if auth is not None else (None, "http://" + host_header))
                 if len(origins) > 1 or self.headers.get("Origin") not in allowed_origins:
                     raise ApiError(403, "拒绝跨站操作。")
                 supplied = self.headers.get("X-CSRF-Token", "")
-                if not supplied.isascii() or not secrets.compare_digest(supplied, controller.csrf_token):
+                expected_csrf = (self.auth_session["csrfToken"] if self.auth_session else "") if auth is not None else controller.csrf_token
+                if (len(self.headers.get_all("X-CSRF-Token", [])) != 1 or not expected_csrf or
+                        not supplied.isascii() or not secrets.compare_digest(supplied, expected_csrf)):
                     raise ApiError(403, "操作凭据已过期，请刷新页面。")
 
         def do_GET(self):
             try:
                 self._guard()
                 path = urlsplit(self.path).path
-                if path == "/api/status":
-                    self._reply(200, controller.status())
+                if path == "/api/health":
+                    self._reply(200, {"ok": True})
                     return
-                assets = {"/": ("index.html", "text/html; charset=utf-8"),
+                if path == "/api/auth/session" and auth is not None:
+                    session = auth.get_session(self._cookie_token(), create=True)
+                    self._reply(200, auth.describe(session), extra=self._session_cookie(session))
+                    return
+                if path.startswith("/api/"):
+                    self._require_login()
+                if path == "/api/status":
+                    status = controller.status()
+                    if auth is not None:
+                        status["csrfToken"] = self.auth_session["csrfToken"]
+                    self._reply(200, status)
+                    return
+                index = "login.html" if auth is not None and not (self.auth_session and self.auth_session["authenticated"]) else "index.html"
+                assets = {"/": (index, "text/html; charset=utf-8"),
                           "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+                          "/login.js": ("login.js", "text/javascript; charset=utf-8"),
+                          "/auth.css": ("auth.css", "text/css; charset=utf-8"),
                           "/styles.css": ("styles.css", "text/css; charset=utf-8"),
                           "/favicon.svg": ("favicon.svg", "image/svg+xml")}
                 if path not in assets:
                     raise ApiError(404, "页面不存在。")
                 name, content_type = assets[path]
                 self._reply(200, (WEB_DIR / name).read_bytes(), content_type)
-            except ApiError as error:
+            except (ApiError, AuthError) as error:
                 self._reply(error.status, {"error": error.message})
             except Exception:
                 self._reply(500, {"error": "读取后台状态失败，请检查容器日志。"})
@@ -665,8 +728,37 @@ def create_server(controller, host="127.0.0.1", port=6789, public_origin=None, p
                     raise ApiError(400, "JSON 格式无效。") from None
                 if not isinstance(payload, dict):
                     raise ApiError(400, "请求必须是 JSON 对象。")
+                if self.path == "/api/auth/login" and auth is not None:
+                    if (set(payload) != {"username", "password"} or
+                            any(not isinstance(payload[key], str) or not 1 <= len(payload[key]) <= 1024
+                                for key in ("username", "password"))):
+                        raise ApiError(400, "请输入用户名和密码。")
+                    session = auth.login(self.auth_session["token"], payload["username"], payload["password"],
+                                         source=self.client_address[0])
+                    self._reply(200, auth.describe(session), extra=self._session_cookie(session))
+                    return
+                self._require_login()
+                if self.path == "/api/auth/logout" and auth is not None:
+                    if payload:
+                        raise ApiError(400, "退出登录无需其他参数。")
+                    session = auth.logout(self.auth_session["token"])
+                    self._reply(200, auth.describe(session), extra=self._session_cookie(session))
+                    return
+                if self.path == "/api/auth/account" and auth is not None:
+                    if (set(payload) != {"currentPassword", "username", "newPassword"} or
+                            any(not isinstance(payload[key], str) for key in payload) or
+                            not 1 <= len(payload["currentPassword"]) <= 1024):
+                        raise ApiError(400, "账户信息格式无效。")
+                    session = auth.change_account(self.auth_session["token"], payload["currentPassword"],
+                                                  payload["username"], payload["newPassword"],
+                                                  source=self.client_address[0])
+                    self._reply(200, {"reauthenticate": True}, extra=self._session_cookie(session))
+                    return
                 if self.path == "/api/config":
-                    self._reply(200, controller.save_config(payload))
+                    status = controller.save_config(payload)
+                    if auth is not None:
+                        status["csrfToken"] = self.auth_session["csrfToken"]
+                    self._reply(200, status)
                 elif self.path == "/api/update":
                     if payload:
                         raise ApiError(400, "手动更新无需提供地址或令牌。")
@@ -674,7 +766,7 @@ def create_server(controller, host="127.0.0.1", port=6789, public_origin=None, p
                     self._reply(202, {"accepted": True})
                 else:
                     raise ApiError(404, "接口不存在。")
-            except ApiError as error:
+            except (ApiError, AuthError) as error:
                 body = {"error": error.message}
                 extra = {}
                 if error.retry_after is not None:
@@ -703,7 +795,9 @@ def main():
         raise ValueError("DNSHE_PUBLIC_ORIGIN and DNSHE_PROXY_SECRET_FILE must be configured together.")
     proxy_secret = (Path(proxy_secret_file).read_text(encoding="ascii").strip("\r\n")
                     if proxy_secret_file else None)
-    server = create_server(controller, bind, port, public_origin=public_origin, proxy_secret=proxy_secret)
+    auth = AuthManager(controller.data_dir)
+    server = create_server(controller, bind, port, public_origin=public_origin, proxy_secret=proxy_secret,
+                           auth=auth, public_path=os.environ.get("DNSHE_PUBLIC_PATH", "/"))
 
     def stop(signum, frame):
         controller.stopping.set()

@@ -1,5 +1,6 @@
 *
 !Dockerfile
 !server.py
+!auth.py
 !web/
 !web/**
